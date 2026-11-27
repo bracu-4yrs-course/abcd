@@ -72,7 +72,7 @@ class Settings:
     captcha_manual_file: str = os.getenv("CAPTCHA_MANUAL_FILE", "captcha_params.txt")
 
     upstream_base: str = os.getenv("ZAI_BASE", "https://chat.z.ai")
-    fe_version: str = os.getenv("ZAI_FE_VERSION", "prod-fe-1.1.79")
+    fe_version: str = os.getenv("ZAI_FE_VERSION", "prod-fe-1.2.47")
     region: str = os.getenv("ZAI_REGION", "overseas")
     user_agent: str = os.getenv(
         "ZAI_UA",

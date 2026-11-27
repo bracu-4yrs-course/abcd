@@ -18,14 +18,14 @@
 //        Base URL / Reverse-proxy URL :  https://glm.userjs/v1
 //        API key                      :  anything (ignored), or your account JWT
 //                                          to unlock glm-5.2 etc. (see TOKEN below)
-//        Model                        :  glm-4.7   (guest)  /  glm-5.2 (needs token)
+//        Model                        :  glm-5.4   (guest)  /  glm-5.2+ (needs token)
 // 3. Chat. The completion is signed + captcha-solved + fetched by THIS browser,
 //    so chat.z.ai sees your residential IP.
 //
 // ── NOTES ────────────────────────────────────────────────────────────────────
 // • The sentinel host (https://glm.userjs) is fake — fetches to it never hit the
 //   network; we intercept them. Change SENTINEL below if it clashes.
-// • TOKEN: a guest token (auto) reaches glm-4.7 only. For glm-5.2 / GLM-5.1, put
+// • TOKEN: a guest token (auto) reaches glm-5.4 only. For glm-5.3 / glm-5.2, put
 //   a chat.z.ai account JWT in the client's API-key field (we read "Bearer <jwt>").
 // • CSP: if the target site has a strict Content-Security-Policy that blocks
 //   loading o.alicdn.com (the Aliyun captcha SDK) or connecting to chat.z.ai, the
@@ -53,7 +53,7 @@
   async function handleCompletions(reqBody, authToken) {
     const GLM = await waitForGLM();
     const body = JSON.parse(reqBody || "{}");
-    const model = body.model || "glm-4.7";
+    const model = body.model || "glm-5.4";
     const id = "chatcmpl-" + (crypto.randomUUID ? crypto.randomUUID() : Date.now());
     const created = Math.floor(Date.now() / 1000);
     const wantStream = body.stream !== false;
@@ -106,7 +106,7 @@
   }
 
   function modelsResponse() {
-    const ids = ["glm-4.7", "glm-5.2", "GLM-5.1", "GLM-5-Turbo", "0727-360B-API"];
+    const ids = ["glm-5.4", "glm-5.3", "glm-5.2", "x-preview-l"];
     return new Response(JSON.stringify({
       object: "list",
       data: ids.map((i) => ({ id: i, object: "model", created: 0, owned_by: "z.ai" })),

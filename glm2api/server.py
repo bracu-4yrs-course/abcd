@@ -40,27 +40,26 @@ from .zai_client import (
 )
 
 # Default model when the client sends none / an unknown one.
-_DEFAULT_MODEL = "glm-4.7"
+_DEFAULT_MODEL = "glm-5.4"
 
 # Fallback model list (used if the upstream /api/models call fails). Mirrors the
-# live chat.z.ai lineup as of the GLM-5.3 launch (prod-fe-1.1.88 era).
-_FALLBACK_MODELS = ["glm-5.3", "glm-5.2", "GLM-5.1", "GLM-5-Turbo", "glm-4.7",
-                    "0727-360B-API", "0727-106B-API"]
+# live chat.z.ai lineup as of the GLM-5.4 launch (prod-fe-1.2.46 era, 2026-11).
+# glm-4.7 and the 5.1/Turbo/360B lineups are retired upstream.
+_FALLBACK_MODELS = ["glm-5.4", "x-preview-l", "glm-5.3", "glm-5.2"]
 
 # Capabilities assumed when the live /api/models call fails, so suffixes keep
-# working on a fallback. Mirrors what chat.z.ai reports today (2026-08-19):
-# glm-5.3 (low/high/max efforts, NO skip_think) and glm-5.2 (high/max only)
-# expose reasoning_effort; everything older just thinks.
+# working on a fallback. Mirrors what chat.z.ai reports today (2026-11-27,
+# prod-fe-1.2.46): glm-5.4 / x-preview-l / glm-5.3 expose low/high/max
+# efforts; glm-5.2 keeps its high/max + skip_think behaviour.
 _FALLBACK_CAPS: dict[str, dict[str, Any]] = {
+    "glm-5.4": {"think": True, "reasoning_effort": True,
+                "web_search": True, "mcp": True, "effort_levels": ["low", "high", "max"]},
+    "x-preview-l": {"think": True, "reasoning_effort": True,
+                    "web_search": True, "mcp": True, "effort_levels": ["low", "high", "max"]},
     "glm-5.3": {"think": True, "reasoning_effort": True, "web_search": True,
                 "mcp": True, "effort_levels": ["low", "high", "max"]},
     "glm-5.2": {"think": True, "skip_think": True, "reasoning_effort": True,
                 "web_search": True, "mcp": True, "effort_levels": ["high", "max"]},
-    "GLM-5.1": {"think": True, "skip_think": True, "web_search": True},
-    "GLM-5-Turbo": {"think": True, "skip_think": True, "web_search": True},
-    "glm-4.7": {"think": True, "skip_think": True, "web_search": True},
-    "0727-360B-API": {"think": True},
-    "0727-106B-API": {"think": True},
 }
 
 # Legacy / convenience aliases -> current z.ai model ids. The upstream lineup
@@ -68,14 +67,21 @@ _FALLBACK_CAPS: dict[str, dict[str, Any]] = {
 # every glm-4.6 request 500). Keys are matched case-insensitively; anything not
 # resolvable here falls back to _DEFAULT_MODEL so service never silently dies.
 _MODEL_ALIASES = {
-    "glm-4.6": "glm-4.7",
+    # Retired ids -> live lineup (glm-4.7/5.1/Turbo/360B are all gone as of
+    # prod-fe-1.2.46). Keep vision models on the vision tier.
+    "glm-4.6": "glm-5.4",
     "glm-4.6v": "glm-4.6v",
-    "glm-4.5": "0727-360B-API",
-    "glm-4.5-air": "0727-106B-API",
-    "glm-4-air": "0727-106B-API",
-    "glm-4": "glm-4.7",
-    "glm-5.1": "GLM-5.1",
-    "glm-5-turbo": "GLM-5-Turbo",
+    "glm-4.7": "glm-5.4",
+    "glm-4.5": "glm-5.4",
+    "glm-4.5-air": "glm-5.4",
+    "glm-4-air": "glm-5.4",
+    "glm-4": "glm-5.4",
+    "glm-5.1": "glm-5.3",
+    "GLM-5.1": "glm-5.3",
+    "glm-5-turbo": "glm-5.3",
+    "GLM-5-Turbo": "glm-5.3",
+    "0727-360B-API": "glm-5.4",
+    "0727-106B-API": "glm-5.4",
 }
 
 
@@ -358,6 +364,29 @@ def _is_quota_error(e: Exception | None) -> bool:
     if "context" in detail or "maximum length" in detail:
         return False
     return any(m in detail for m in _QUOTA_MARKERS)
+
+
+async def _token_still_valid(zai: ZaiClient, token: str) -> bool:
+    """Cheap liveness probe: can this token still list models?
+
+    A 401 on a completion is no longer proof the account is dead (1h token
+    expiry + WAF weirdness since 2026-11). This GET on /api/models is the same
+    gate z.ai's own FE uses to decide re-login, so it matches reality."""
+    from .zai_client import aux_get
+    try:
+        r = await aux_get(
+            "/api/models",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+                "User-Agent": settings.user_agent,
+                "X-Region": settings.region,
+            },
+            get_client=zai._get_client,
+        )
+        return r.status_code == 200
+    except Exception:
+        return False
 
 
 def _classify_upstream_error(e: UpstreamError) -> str:
@@ -961,7 +990,21 @@ async def _attempt_streams(
                                            f"upstream error: {e}", "upstream_error")
                         return
                     if action == "dead":
-                        zai.tokens.report_dead(token)  # retire expired/invalid token
+                        # Tokens expire after 1h now (z.ai, 2026-11) and the
+                        # WAF/ip-block surface can masquerade as auth failure.
+                        # VERIFY before benching: a token that still lists
+                        # models is not dead — rotate instead. This is what
+                        # stopped the pool from wiping itself out.
+                        really_dead = True
+                        try:
+                            really_dead = not await _token_still_valid(zai, token)
+                        except Exception:
+                            really_dead = True
+                        if really_dead:
+                            zai.tokens.report_dead(token)
+                            events.emit("account_dead", detail="token failed verification")
+                        else:
+                            dbg("account", delta="401 but token verifies — rotating, account kept")
                     elif action == "blocked":
                         # z.ai banned the account behind this token (USER_BLOCKED,
                         # unblock ~year 2125+ = permanent). Pause it in the DB so

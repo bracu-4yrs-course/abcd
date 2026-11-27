@@ -42,17 +42,18 @@
       <div class=sub>every call leaves from <b>your</b> browser IP · no proxy server</div>
     </div>
     <div class=sp></div>
-    <select id=model title="guest token reaches glm-4.7 only; others need an account token">
-      <option value=glm-4.7>glm-4.7 (guest)</option>
+    <select id=model title="guest token reaches glm-5.4 only; others need an account token">
+      <option value=glm-5.4>glm-5.4 (guest)</option>
+      <option value=glm-5.3>glm-5.3 (needs token)</option>
       <option value=glm-5.2>glm-5.2 (needs token)</option>
-      <option value=GLM-5.1>GLM-5.1 (needs token)</option>
+      <option value=x-preview-l>x-preview-l (needs token)</option>
     </select>
     <label class=chk><input type=checkbox id=think> thinking</label>
     <input id=token type=password placeholder="account JWT (optional)" style="width:170px">
   </header>
 
   <div id=log>
-    <div class="msg bot">Hi! I'm GLM, called directly from this page. Type a message — the request to chat.z.ai is made by your browser, signed and captcha-solved client-side. <span class=meta>guest mode = glm-4.7; paste an account token for the bigger models.</span></div>
+    <div class="msg bot">Hi! I'm GLM, called directly from this page. Type a message — the request to chat.z.ai is made by your browser, signed and captcha-solved client-side. <span class=meta>guest mode = glm-5.4; paste an account token for the bigger models.</span></div>
   </div>
 
   <footer>

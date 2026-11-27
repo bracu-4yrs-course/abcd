@@ -33,6 +33,7 @@ the relay has ``PROXY_KEY`` set — the key is stripped from the URL and sent as
 from __future__ import annotations
 
 import json
+import os
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -74,8 +75,17 @@ def chrome_session() -> Any:
     """Process-wide curl_cffi AsyncSession impersonating Chrome (lazy)."""
     global _curl_session
     if _curl_session is None:
-        _curl_session = _CurlAsyncSession(impersonate="chrome")
+        _curl_session = _CurlAsyncSession(impersonate=_CHROME_IMPERSONATION)
     return _curl_session
+
+
+# chat.z.ai's Aliyun WAF (as of 2026-11) 405-blocks completion POSTs whose TLS
+# fingerprint isn't a current Chrome ClientHello: plain httpx (Python TLS) is
+# always blocked, and curl_cffi's generic "chrome" (old Chrome 1xx) profile is
+# too. Impersonating chrome151 passes consistently (chrome152/142 do not — the
+# WAF pins an accepted fingerprint window). Configurable for quick re-pinning
+# when z.ai rotates it again.
+_CHROME_IMPERSONATION = os.getenv("ZAI_TLS_IMPERSONATE", "chrome151")
 
 
 _tor_sessions: dict[str, Any] = {}
@@ -88,7 +98,7 @@ def tor_session(proxy: str) -> Any:
     across requests instead of being rebuilt every call."""
     s = _tor_sessions.get(proxy)
     if s is None:
-        s = _CurlAsyncSession(impersonate="chrome", proxy=proxy)
+        s = _CurlAsyncSession(impersonate=_CHROME_IMPERSONATION, proxy=proxy)
         _tor_sessions[proxy] = s
     return s
 

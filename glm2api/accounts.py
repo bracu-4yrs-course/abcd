@@ -74,6 +74,21 @@ def add_account_from_blob(blob: str, note: str = "") -> dict[str, Any]:
     return {"ok": True, "account_id": acct["id"], "email": acct["email"]}
 
 SIGNIN_URL_FRAGMENT = "/api/v1/auths/signin"
+
+
+def _token_needs_refresh(acct: dict[str, Any]) -> bool:
+    """True when the account's stored token is within 10 minutes of its exp
+    (or already past it). Guest/no-exp tokens never need a refresh."""
+    tok = acct.get("token") or ""
+    if not tok or not acct.get("password"):
+        return False  # token-only accounts (no creds) can't re-login
+    try:
+        exp = jwt_payload(tok).get("exp")
+        if isinstance(exp, (int, float)) and exp:
+            return exp - time.time() < 600
+    except Exception:
+        pass
+    return False
 LOGIN_PAGE = f"{settings.upstream_base}/auth"
 # Login page + slider were reverse-engineered on a DESKTOP layout; the captured
 # token works for any later UA. Headless works for both auto-solve and screenshots.
@@ -112,7 +127,24 @@ class AccountManager:
         accts = db.active_accounts()
         if not accts:
             return None
-        acct = accts[0]  # least-recently-used
+        # Prefer accounts whose token is NOT near expiry (z.ai registered
+        # tokens expire after 1h since 2026-11). near-expiry ones go last so
+        # the re-login task has time to refresh them before they 401.
+        def _sort_key(a):
+            try:
+                pl = jwt_payload(a["token"] or "")
+                exp = pl.get("exp")
+                if isinstance(exp, (int, float)) and exp:
+                    return (1 if exp - time.time() < 600 else 0, a.get("last_used") or 0)
+            except Exception:
+                pass
+            return (0, a.get("last_used") or 0)
+        accts.sort(key=_sort_key)
+        acct = accts[0]
+        if _token_needs_refresh(acct):
+            # fire-and-forget re-login; this request uses the token anyway —
+            # it usually still works for a few more minutes.
+            self._schedule_relogin(acct["id"])
         db.mark_used(acct["id"])
         return acct["token"], (acct["user_id"] or jwt_payload(acct["token"]).get("id", ""))
 
@@ -150,6 +182,33 @@ class AccountManager:
 
     def resume_account(self, account_id: int) -> None:
         db.resume_account(account_id)
+
+    def _schedule_relogin(self, account_id: int) -> None:
+        """Queue a background re-login for an account whose token is near
+        expiry (1h z.ai tokens, 2026-11+). One in-flight re-login per account;
+        failures back off to the next next_token() that notices it again."""
+        if account_id in self._relogin_inflight:
+            return
+        acct = db.get_account(account_id)
+        if not acct or not acct.get("password"):
+            return  # token-only account — nothing to re-login with
+        self._relogin_inflight.add(account_id)
+
+        async def _run() -> None:
+            try:
+                res = await self.login_account(account_id)
+                if res.get("ok"):
+                    logger.info("auto re-login ok for account %s", account_id)
+            except Exception:
+                pass
+            finally:
+                self._relogin_inflight.discard(account_id)
+
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(_run())
+        except RuntimeError:
+            self._relogin_inflight.discard(account_id)
 
     def pool_summary(self) -> dict[str, int]:
         accts = db.list_accounts()

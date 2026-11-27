@@ -19,7 +19,7 @@
  *
  *   // or full control:
  *   const token = await GLM.mintGuestToken();          // or pass your own account JWT
- *   for await (const ev of GLM.streamCompletion({ token, messages, model:"glm-4.7" }))
+ *   for await (const ev of GLM.streamCompletion({ token, messages, model:"glm-5.4" }))
  *     console.log(ev.delta);
  */
 (function (root) {
@@ -362,7 +362,7 @@
   // One captcha mint + one request. Throws on pre-content errors so the SERVER's
   // rotation/captcha-retry logic decides what to do next.
   async function* streamRaw(opts) {
-    const o = Object.assign({ model: "glm-4.7", enableThinking: false, reasoningEffort: null, params: {}, webSearch: false }, opts);
+    const o = Object.assign({ model: "glm-5.4", enableThinking: false, reasoningEffort: null, params: {}, webSearch: false }, opts);
     if (!o.token) o.token = await mintGuestToken();
     const captchaParam = await mintCaptchaSerialized();
     yield* _request(Object.assign({}, o, { captchaParam }));
@@ -370,7 +370,7 @@
 
   // ── public streaming API (mints captcha + 1 retry on captcha rejection) ───────
   async function* streamCompletion(opts) {
-    const o = Object.assign({ model: "glm-4.7", enableThinking: false, reasoningEffort: null, params: {}, webSearch: false }, opts);
+    const o = Object.assign({ model: "glm-5.4", enableThinking: false, reasoningEffort: null, params: {}, webSearch: false }, opts);
     if (!o.token) o.token = await mintGuestToken();
     let attempts = 0;
     while (true) {

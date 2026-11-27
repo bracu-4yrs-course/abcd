@@ -296,6 +296,20 @@ class TokenManager:
             except Exception:
                 pass
 
+    def token_expires_in(self, token: str) -> float | None:
+        """Seconds until the JWT expires, or None if it has no exp claim.
+
+        Since 2026-11 chat.z.ai registered tokens carry a 1-hour ``exp`` (guest
+        tokens still don't). Callers use this to pre-emptively re-login instead
+        of eating a 401 mid-request."""
+        try:
+            exp = jwt_payload(token).get("exp")
+            if isinstance(exp, (int, float)) and exp:
+                return exp - time.time()
+        except Exception:
+            pass
+        return None
+
     def report_error(self, token: str, error: str = "") -> None:
         """Forward a per-account error to the DB-backed pool (fail counters,
         last_error, auto-pause). Was MISSING — the server's calls hit
@@ -429,6 +443,15 @@ def build_body(
     if any(m.get("content") is None for m in messages):
         messages = [{**m, "content": ""} if m.get("content") is None else m
                     for m in messages]
+    # v2 API: every message needs an id; the body references the LAST user
+    # message's id as current_user_message_id. The FE assigns client-side
+    # uuids; do the same (and reuse any id the client already sent).
+    messages = [dict(m) for m in messages]
+    for m in messages:
+        if not m.get("id"):
+            m["id"] = str(uuid.uuid4())
+    last_user_msg_id = next(
+        (m["id"] for m in reversed(messages) if m.get("role") == "user"), None)
     now = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
     features: dict[str, Any] = {
         "image_generation": False,
@@ -466,6 +489,10 @@ def build_body(
         },
         "chat_id": str(uuid.uuid4()),
         "id": str(uuid.uuid4()),
+        # v2 (FE 1.2.x) requires the last user message to carry an id and the
+        # body to reference it — else HTTP 400 MISSING_MESSAGE_ID.
+        "current_user_message_id": last_user_msg_id,
+        "current_user_message_parent_id": None,
         "background_tasks": {"title_generation": False, "tags_generation": False},
     }
     if mcp_servers:
@@ -634,12 +661,21 @@ class ZaiClient:
         else:
             url = f"{settings.upstream_base}/api/v2/chat/completions"
 
-        # Relay and Tor requests go out with Chrome-impersonating TLS
-        # (curl_cffi): Cloudflare's edge drops Python-shaped ClientHellos to
-        # *.workers.dev from datacenter IPs before any HTTP exchange. A Tor
-        # request rides its circuit's own per-circuit session. Same response
-        # surface, same error types — the SSE consumer below is identical.
-        if (relay or proxy) and curl_available():
+        # ALL requests go out with Chrome-impersonating TLS (curl_cffi):
+        # - relays: Cloudflare's edge drops Python-shaped ClientHellos to
+        #   *.workers.dev from datacenter IPs before any HTTP exchange
+        # - direct/tor: chat.z.ai's Aliyun WAF 405-blocks completion POSTs
+        #   from non-Chrome TLS fingerprints (plain httpx = Python TLS is
+        #   always blocked since 2026-11). The fingerprint query alone is not
+        #   enough; the ClientHello must match a current Chrome too.
+        # A Tor request rides its circuit's own per-circuit session. Same
+        # response surface, same error types — the SSE consumer is identical.
+        if curl_available():
+            # Direct path: fold the fingerprint query into the URL (curl_cffi
+            # has no params= argument) exactly like the relay/tor paths.
+            if not relay and not proxy and query:
+                url = f"{settings.upstream_base}/api/v2/chat/completions?{urlencode(query)}"
+                query = None
             cm = relay_stream(url, headers=headers, data=json.dumps(body).encode(),
                               timeout=settings.request_timeout, proxy=proxy)
         else:
