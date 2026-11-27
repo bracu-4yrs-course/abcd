@@ -1,0 +1,50 @@
+# glm2api + Cloudflare WARP rotating egress — local / self-hosted deployment.
+#
+#   docker compose up -d --build
+#
+# The WARP sidecar (dublok/cloudflare-warp) runs WARP_INSTANCES separate WARP
+# clients behind a GOST SOCKS5 mux on :1080 — every request exits through a
+# DIFFERENT Cloudflare IP. glm2api treats it as just another egress candidate.
+#
+# After boot: open http://localhost:7860/admin -> Egress tab -> Cloudflare WARP
+# egress -> paste `socks5://warp:1080` -> Save & apply -> Test all (you should
+# see a Cloudflare exit IP, a different one per test run).
+services:
+  warp:
+    image: dublok/cloudflare-warp:latest
+    container_name: glm2api-warp
+    restart: always
+    environment:
+      - WARP_INSTANCES=10        # 10 independent WARP clients = 10 exit IPs
+      - WARP_SLEEP_ON_DISCONNECT=5
+      - GOST_LOG_LEVEL=warn
+    volumes:
+      - warp-data:/var/lib/cloudflare-warp
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 8 -x socks5h://127.0.0.1:1080 https://api.ipify.org >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 12s
+      retries: 3
+      start_period: 60s
+
+  glm2api:
+    build:
+      context: .
+      dockerfile: Dockerfile.local   # plain build of this repo (no GIT_PAT clone)
+    container_name: glm2api
+    restart: always
+    ports:
+      - "7860:7860"
+    environment:
+      - PORT=7860
+      - DATA_DIR=/data
+      - WARP_URL=socks5://warp:1080
+    volumes:
+      - app-data:/data
+    depends_on:
+      warp:
+        condition: service_healthy
+
+volumes:
+  warp-data:
+  app-data:

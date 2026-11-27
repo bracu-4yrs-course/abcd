@@ -1,0 +1,10 @@
+fastapi>=0.110
+uvicorn[standard]>=0.27
+httpx>=0.27
+curl_cffi>=0.7
+pycryptodome>=3.20
+playwright-stealth>=2.0
+playwright>=1.40
+opencv-python-headless>=4.9
+numpy>=1.26
+httpx[socks]>=0.27

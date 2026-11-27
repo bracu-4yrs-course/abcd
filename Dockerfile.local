@@ -1,0 +1,41 @@
+# glm2api — plain local build (no GitHub clone; used by docker-compose.yml).
+# The HF Space keeps using ./Dockerfile (import model with GIT_PAT clone).
+FROM python:3.12-slim-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git ca-certificates xvfb xauth \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -m -u 1000 -s /bin/bash user \
+    && mkdir -p /app /data \
+    && chown -R 1000:1000 /app /data
+
+WORKDIR /app
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir \
+        -r requirements.txt \
+        "uvicorn[standard]" \n        "httpx[socks]" \
+        "opencv-python-headless" \
+        "numpy"
+RUN playwright install --with-deps chromium \
+    && chmod -R a+rx /ms-playwright
+
+COPY . .
+RUN rm -rf /app/.venv /app/.env /app/data \
+    && chmod +x /app/start.sh \
+    && chown -R 1000:1000 /app
+
+ENV PORT=7860 \
+    HOST=0.0.0.0 \
+    DATA_DIR=/data \
+    PYTHONUNBUFFERED=1 \
+    HOME=/home/user
+
+USER 1000
+EXPOSE 7860
+
+CMD ["/app/start.sh"]

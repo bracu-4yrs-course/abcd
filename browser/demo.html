@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang=en><head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name=color-scheme content=dark>
+<title>GLM · browser-native chat</title>
+<style>
+  :root{--bg:#0d1117;--bg2:#010409;--card:#161b22;--bd:#30363d;--fg:#e6edf3;--mut:#8b949e;--acc:#2ea043;--acc2:#3fd0a0;--info:#2f81f7}
+  *{box-sizing:border-box}
+  body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);
+    font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    background-image:radial-gradient(900px 500px at 12% -10%,rgba(46,160,67,.12),transparent 60%)}
+  header{display:flex;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--bd);flex-wrap:wrap}
+  .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-weight:800;color:#06210f;
+    background:linear-gradient(135deg,var(--acc),var(--acc2))}
+  h1{font-size:16px;margin:0}h1 b{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+  .sub{color:var(--mut);font-size:11.5px}
+  .sp{flex:1}
+  select,input,button,textarea{font:inherit}
+  select,input{background:var(--bg2);border:1px solid var(--bd);color:var(--fg);padding:7px 10px;border-radius:9px}
+  label.chk{display:flex;gap:6px;align-items:center;color:var(--mut);font-size:13px;cursor:pointer}
+  #log{flex:1;overflow:auto;padding:18px 16px;display:flex;flex-direction:column;gap:14px;max-width:860px;margin:0 auto;width:100%}
+  .msg{padding:12px 14px;border-radius:12px;border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word}
+  .msg.user{background:rgba(47,129,247,.08);border-color:rgba(47,129,247,.3);align-self:flex-end;max-width:80%}
+  .msg.bot{background:var(--card)}
+  .think{color:var(--mut);font-size:13px;font-style:italic;border-left:2px solid var(--bd);padding-left:10px;margin-bottom:8px;white-space:pre-wrap}
+  .meta{color:var(--mut);font-size:11px;margin-top:6px}
+  footer{border-top:1px solid var(--bd);padding:12px 16px}
+  .inwrap{max-width:860px;margin:0 auto;display:flex;gap:10px}
+  #q{flex:1;background:var(--bg2);border:1px solid var(--bd);color:var(--fg);border-radius:11px;padding:11px 13px;resize:none;min-height:46px;max-height:160px}
+  #send{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#06210f;border:0;border-radius:11px;padding:0 20px;font-weight:700;cursor:pointer}
+  #send:disabled{opacity:.5;cursor:default}
+  .err{color:#f85149;font-size:13px}
+  a{color:var(--acc2)}
+</style>
+</head>
+<body>
+  <header>
+    <div class=logo>◈</div>
+    <div>
+      <h1><b>GLM</b> browser-native chat</h1>
+      <div class=sub>every call leaves from <b>your</b> browser IP · no proxy server</div>
+    </div>
+    <div class=sp></div>
+    <select id=model title="guest token reaches glm-4.7 only; others need an account token">
+      <option value=glm-4.7>glm-4.7 (guest)</option>
+      <option value=glm-5.2>glm-5.2 (needs token)</option>
+      <option value=GLM-5.1>GLM-5.1 (needs token)</option>
+    </select>
+    <label class=chk><input type=checkbox id=think> thinking</label>
+    <input id=token type=password placeholder="account JWT (optional)" style="width:170px">
+  </header>
+
+  <div id=log>
+    <div class="msg bot">Hi! I'm GLM, called directly from this page. Type a message — the request to chat.z.ai is made by your browser, signed and captcha-solved client-side. <span class=meta>guest mode = glm-4.7; paste an account token for the bigger models.</span></div>
+  </div>
+
+  <footer>
+    <div class=inwrap>
+      <textarea id=q placeholder="Message GLM…  (Enter to send, Shift+Enter for newline)"></textarea>
+      <button id=send>Send</button>
+    </div>
+  </footer>
+
+<script src="./glm-client.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const log = $('log'), q = $('q'), send = $('send');
+  const history = [];
+
+  function add(cls, text) {
+    const d = document.createElement('div');
+    d.className = 'msg ' + cls;
+    d.textContent = text || '';
+    log.appendChild(d); log.scrollTop = log.scrollHeight;
+    return d;
+  }
+  function autoscroll() { log.scrollTop = log.scrollHeight; }
+
+  async function ask() {
+    const text = q.value.trim();
+    if (!text) return;
+    q.value = ''; send.disabled = true;
+    add('user', text);
+    history.push({ role: 'user', content: text });
+
+    const bot = add('bot', '');
+    const thinkEl = document.createElement('div'); thinkEl.className = 'think';
+    const ansEl = document.createElement('span');
+    bot.appendChild(thinkEl); bot.appendChild(ansEl);
+    const meta = document.createElement('div'); meta.className = 'meta'; meta.textContent = 'minting captcha + token…';
+    bot.appendChild(meta);
+
+    let answer = '', t0 = Date.now();
+    try {
+      await GLM.complete({
+        model: $('model').value,
+        token: $('token').value.trim() || undefined,
+        enableThinking: $('think').checked,
+        reasoningEffort: $('think').checked ? 'medium' : null,
+        messages: history.slice(),
+        onThinking: (d) => { thinkEl.textContent += d; autoscroll(); },
+        onDelta: (d) => { answer += d; ansEl.textContent = answer; meta.textContent = ''; autoscroll(); },
+      });
+      if (!$('think').checked) thinkEl.remove();
+      meta.textContent = `done in ${((Date.now() - t0) / 1000).toFixed(1)}s · from your IP`;
+      history.push({ role: 'assistant', content: answer });
+    } catch (e) {
+      meta.className = 'err';
+      meta.textContent = 'Error: ' + (e && e.message || e);
+    } finally {
+      send.disabled = false; q.focus();
+    }
+  }
+
+  send.onclick = ask;
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } });
+  q.focus();
+</script>
+</body></html>

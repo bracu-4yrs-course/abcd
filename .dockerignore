@@ -1,0 +1,15 @@
+.git
+.gitignore
+.venv
+.env
+data
+node_modules
+__pycache__
+*.pyc
+Dockerfile
+Dockerfile.local
+docker-compose.yml
+README*.md
+SESSION_PLAN.md
+TOOL_CALL_BANK.md
+_agent_reviews
